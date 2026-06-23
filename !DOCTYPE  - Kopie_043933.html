@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Inventur AMS</title>
+
+<script src="https://unpkg.com/@zxing/library@latest"></script>
+
+<style>
+/* DEIN CSS 1:1 */
+*{box-sizing:border-box;}
+:root{--accent:#ff8c00;}
+body{margin:0;font-family:Arial,sans-serif;min-height:100vh;background:linear-gradient(135deg,#0f172a,#0b1220);color:#fff;}
+.container{max-width:720px;margin:auto;padding:12px;}
+.card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:16px;width:100%;}
+h2{text-align:center;margin:8px 0 14px;font-size:20px;}
+input,select,button{width:100%;max-width:100%;padding:12px;margin:6px 0;border-radius:12px;border:none;font-size:15px;outline:none;}
+input,select{background:#f3f4f6;color:#111;}
+button{background:linear-gradient(90deg,#ff8c00,#ffb347);color:#fff;font-weight:600;cursor:pointer;}
+button:active{transform:scale(0.98);}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.scanbox{margin-bottom:10px;padding:10px;border-radius:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);}
+video{width:100%;max-height:280px;border-radius:14px;margin-top:10px;background:#000;border:1px solid rgba(255,255,255,0.1);}
+table{width:100%;margin-top:14px;border-collapse:collapse;background:white;color:black;font-size:12px;border-radius:12px;overflow:hidden;}
+th{background:#111827;color:white;padding:8px;text-align:left;}
+td{border-top:1px solid #e5e7eb;padding:6px;}
+td button{padding:6px;font-size:12px;border-radius:8px;margin:0;width:auto;}
+@media(max-width:600px){.grid{grid-template-columns:1fr;}h2{font-size:18px;}}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+<div class="card">
+
+<h2>📦 Inventur Tool</h2>
+
+<div class="scanbox">
+
+  <input id="barcode" placeholder="EAN / Barcode">
+
+  <div class="grid">
+    <input id="qty" type="number" value="1" min="1">
+    <button onclick="startScan()">📷 Scannen</button>
+  </div>
+
+  <video id="video" muted playsinline></video>
+
+</div>
+
+<div class="grid">
+<select id="gruppe">
+<option>Kategorie 1</option>
+<option>Kategorie 2</option>
+<option>Kategorie 3</option>
+<option>Kategorie 4</option>
+<option>Kategorie 5</option>
+<option>Kategorie 6</option>
+<option>Kategorie 7</option>
+<option>Kategorie 8</option>
+</select>
+
+<select id="zustand">
+<option>Neuware</option>
+<option>Sonderposten</option>
+<option>C-Ware</option>
+</select>
+</div>
+
+<button onclick="speichern()">Speichern</button>
+<button onclick="csvExport()">Export</button>
+
+<input type="file" accept=".csv" onchange="csvImport(event)">
+
+<input id="search" placeholder="EAN suchen..." oninput="render()">
+
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>EAN</th>
+<th>Menge</th>
+<th>Kategorie</th>
+<th>Zustand</th>
+<th>Zeit</th>
+<th>Aktion</th>
+</tr>
+</thead>
+<tbody id="liste"></tbody>
+</table>
+
+</div>
+</div>
+
+<script>
+
+const codeReader = new ZXing.BrowserMultiFormatReader();
+let daten = JSON.parse(localStorage.getItem("inventur") || "[]");
+
+let scanning = false;
+let controls = null;
+
+function save(){
+  localStorage.setItem("inventur", JSON.stringify(daten));
+}
+
+function render(){
+
+  const filter = document.getElementById("search").value.trim().toLowerCase();
+  const body = document.getElementById("liste");
+  body.innerHTML = "";
+
+  daten
+    .filter(r => !filter || r.ean.toLowerCase().includes(filter))
+    .forEach((r, i) => {
+
+    const tr = document.createElement("tr");
+
+    tr.innerHTML = `
+      <td>${i+1}</td>
+      <td>${r.ean}</td>
+      <td><input type="number" value="${r.qty}" onchange="updateQty(${i}, this.value)" style="width:60px"></td>
+      <td>
+        <select onchange="updateKat(${i}, this.value)">
+          ${["Kategorie 1","Kategorie 2","Kategorie 3","Kategorie 4","Kategorie 5","Kategorie 6","Kategorie 7","Kategorie 8"]
+            .map(k => `<option ${k===r.kat?'selected':''}>${k}</option>`).join("")}
+        </select>
+      </td>
+      <td>
+        <select onchange="updateZust(${i}, this.value)">
+          ${["Neuware","Sonderposten","C-Ware"]
+            .map(k => `<option ${k===r.zust?'selected':''}>${k}</option>`).join("")}
+        </select>
+      </td>
+      <td>${r.time}</td>
+      <td><button onclick="del(${i})">X</button></td>
+    `;
+
+    body.appendChild(tr);
+  });
+}
+
+function speichern(){
+
+  const ean = document.getElementById("barcode").value.trim();
+  if(!ean) return alert("EAN fehlt");
+
+  const qty = parseInt(document.getElementById("qty").value || 1);
+  const kat = document.getElementById("gruppe").value;
+  const zust = document.getElementById("zustand").value;
+  const time = new Date().toLocaleString("de-DE");
+
+  const existing = daten.find(d => d.ean === ean);
+
+  if(existing){
+    existing.qty += qty;
+    existing.time = time;
+  } else {
+    daten.push({ean, qty, kat, zust, time});
+  }
+
+  save();
+  render();
+
+  document.getElementById("barcode").value = "";
+  document.getElementById("qty").value = 1;
+}
+
+function updateQty(i,v){daten[i].qty=parseInt(v||1);save();}
+function updateKat(i,v){daten[i].kat=v;save();}
+function updateZust(i,v){daten[i].zust=v;save();}
+
+function del(i){
+  if(confirm("Löschen?")){
+    daten.splice(i,1);
+    save();
+    render();
+  }
+}
+
+// 🔧 FIX: Scanner stoppt jetzt korrekt
+async function startScan(){
+
+  try{
+    const devices = await codeReader.listVideoInputDevices();
+    if(!devices.length) return alert("Keine Kamera");
+
+    let deviceId = devices[0].deviceId;
+
+    const rear = devices.find(d =>
+      d.label.toLowerCase().includes("back") ||
+      d.label.toLowerCase().includes("rear") ||
+      d.label.toLowerCase().includes("environment")
+    );
+
+    if(rear) deviceId = rear.deviceId;
+
+    if(scanning) return;
+    scanning = true;
+
+    controls = await codeReader.decodeFromVideoDevice(deviceId, "video", result => {
+
+      if(result){
+        document.getElementById("barcode").value = result.text;
+        document.getElementById("qty").value = 1;
+
+        // STOP nach Scan
+        codeReader.reset();
+        scanning = false;
+      }
+    });
+
+  }catch(e){
+    scanning = false;
+    alert(e);
+  }
+}
+
+function csvExport(){
+
+  let csv = "Nr;EAN;Menge;Kategorie;Zustand;Zeit\n";
+
+  daten.forEach((r,i)=>{
+    csv += `${i+1};="${r.ean}";${r.qty};${r.kat};${r.zust};${r.time}\n`;
+  });
+
+  const blob = new Blob(["\uFEFF"+csv],{type:"text/csv"});
+  const a = document.createElement("a");
+
+  a.href = URL.createObjectURL(blob);
+  a.download = "inventur.csv";
+  a.click();
+}
+
+// 🔧 FIX: Import robuster
+function csvImport(event){
+
+  const file = event.target.files[0];
+  const reader = new FileReader();
+
+  reader.onload = e => {
+
+    const lines = e.target.result
+      .replace(/\r/g,"")
+      .split("\n")
+      .slice(1);
+
+    daten = lines
+      .filter(l => l.trim())
+      .map(l => {
+
+        const parts = l.split(";");
+
+        return {
+          ean: (parts[1] || "").replace(/=/g,"").replace(/"/g,"").trim(),
+          qty: parseInt(parts[2]) || 1,
+          kat: parts[3] || "Kategorie 1",
+          zust: parts[4] || "Neuware",
+          time: parts[5] || ""
+        };
+      });
+
+    save();
+    render();
+  };
+
+  reader.readAsText(file);
+}
+
+render();
+
+</script>
+
+</body>
+</html>
